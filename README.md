@@ -108,6 +108,6 @@ Setiap deteksi dikirim sebagai 1 baris JSON (diakhiri `\n`):
 - `vx`, `vy`: Kecepatan pergeseran objek antar frame
 - `w`: Lebar relatif bounding box (`0.00` – `1.00`) untuk estimasi jarak
 - `cmd`: Saran perintah gerak robot (`LEFT`, `RIGHT`, `FWD`, `STOP`)
-## Download APK
+## 📱 Download Android App
 
-[Download APK](https://github.com/ilyashilmi699-lang/SMARTPHONE-BASED-COMPUTER-VISION-AND-ROBOT-CONTROL/releases/download/v1.0.0/VisionEdgeESP32.apk)
+[![Download APK](https://img.shields.io/badge/Download-APK-green?style=for-the-badge&logo=android)](https://github.com/ilyashilmi699-lang/SMARTPHONE-BASED-COMPUTER-VISION-AND-ROBOT-CONTROL/releases/tag/app)
