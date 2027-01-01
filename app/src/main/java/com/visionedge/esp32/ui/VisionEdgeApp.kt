@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -88,6 +89,7 @@ import androidx.compose.ui.unit.sp
 import com.visionedge.esp32.AppTab
 import com.visionedge.esp32.BtTransportMode
 import com.visionedge.esp32.DriveType
+import com.visionedge.esp32.TunerProfile
 import com.visionedge.esp32.VisionViewModel
 import com.visionedge.esp32.bluetooth.BtConnectionState
 import com.visionedge.esp32.core.DetectionResult
@@ -142,6 +144,7 @@ fun VisionEdgeApp(
                     AppTab.DETECT -> DetectScreen(viewModel)
                     AppTab.TRAIN -> TrainScreen(viewModel)
                     AppTab.IMU -> ImuScreen(viewModel)
+                    AppTab.TUNER -> Esp32TunerScreen(viewModel)
                     AppTab.BENUR -> BenurCounterScreen(viewModel)
                     AppTab.SETUP -> SetupScreen(viewModel, onRequestPermissions)
                 }
@@ -267,6 +270,13 @@ private fun MinimalTabBar(
                 icon = Icons.Outlined.Explore,
                 selected = activeTab == AppTab.IMU,
                 onClick = { onSelect(AppTab.IMU) },
+                modifier = Modifier.weight(1f)
+            )
+            TabItem(
+                label = "Tuner",
+                icon = Icons.Outlined.Speed,
+                selected = activeTab == AppTab.TUNER,
+                onClick = { onSelect(AppTab.TUNER) },
                 modifier = Modifier.weight(1f)
             )
             if (showBenurTab) {
@@ -1838,6 +1848,260 @@ private fun ImuVectorRow(
             fontFamily = FontFamily.Monospace
         )
     }
+}
+
+@Composable
+private fun Esp32TunerScreen(viewModel: VisionViewModel) {
+    val profile by viewModel.tunerProfile.collectAsState()
+    val lf by viewModel.lfConfig.collectAsState()
+    val sumo by viewModel.sumoConfig.collectAsState()
+    val status by viewModel.tunerStatus.collectAsState()
+    val pidKp by viewModel.pidKp.collectAsState()
+    val pidKd by viewModel.pidKd.collectAsState()
+    val motorBaseSpeed by viewModel.motorBaseSpeed.collectAsState()
+    val pwmStepPerDiv by viewModel.pwmStepPerDiv.collectAsState()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MinimalColors.Background)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SectionTitle("ESP32 TUNER")
+
+        // Robot Profile Switcher: LF | Sumo | General
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MinimalColors.Border, RoundedCornerShape(6.dp))
+                .background(MinimalColors.Surface, RoundedCornerShape(6.dp))
+        ) {
+            TunerProfile.entries.forEach { p ->
+                val selected = profile == p
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(if (selected) MinimalColors.Accent else Color.Transparent)
+                        .clickable { viewModel.setTunerProfile(p) }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = p.label,
+                        color = if (selected) Color.White else MinimalColors.TextMuted,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                }
+            }
+        }
+
+        // Status line
+        Text(
+            text = status,
+            color = MinimalColors.TextMuted,
+            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace
+        )
+
+        when (profile) {
+            TunerProfile.LF -> {
+                // Quick LF Presets
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("Smooth", "Balanced", "Fast").forEach { preset ->
+                        OutlinedButton(
+                            onClick = { viewModel.applyLfPreset(preset) },
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(preset, fontSize = 11.sp, color = MinimalColors.TextPrimary, fontFamily = FontFamily.Monospace)
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MinimalColors.Border, RoundedCornerShape(6.dp))
+                        .background(MinimalColors.Surface, RoundedCornerShape(6.dp))
+                        .padding(12.dp)
+                ) {
+                    TunerSlider("Kp", String.format(Locale.US, "%.2f", lf.kp), lf.kp, 0f..10f) { v ->
+                        viewModel.updateLfConfig { it.copy(kp = v) }
+                    }
+                    TunerSlider("Ki", String.format(Locale.US, "%.2f", lf.ki), lf.ki, 0f..2f) { v ->
+                        viewModel.updateLfConfig { it.copy(ki = v) }
+                    }
+                    TunerSlider("Kd", String.format(Locale.US, "%.2f", lf.kd), lf.kd, 0f..5f) { v ->
+                        viewModel.updateLfConfig { it.copy(kd = v) }
+                    }
+                    TunerSlider("Base PWM", "${lf.basePwm}", lf.basePwm.toFloat(), 60f..255f) { v ->
+                        viewModel.updateLfConfig { it.copy(basePwm = v.toInt()) }
+                    }
+                    TunerSlider("Max PWM", "${lf.maxPwm}", lf.maxPwm.toFloat(), 80f..255f) { v ->
+                        viewModel.updateLfConfig { it.copy(maxPwm = v.toInt()) }
+                    }
+                    TunerSlider("Turn Boost", "+${lf.turnBoost}", lf.turnBoost.toFloat(), 0f..100f) { v ->
+                        viewModel.updateLfConfig { it.copy(turnBoost = v.toInt()) }
+                    }
+                    TunerSlider("Line Thresh (ADC)", "${lf.sensorThreshold}", lf.sensorThreshold.toFloat(), 100f..3800f) { v ->
+                        viewModel.updateLfConfig { it.copy(sensorThreshold = v.toInt()) }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (lf.invertLine) "Line: White on Black" else "Line: Black on White",
+                            color = MinimalColors.TextPrimary,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Switch(
+                            checked = lf.invertLine,
+                            onCheckedChange = { inv -> viewModel.updateLfConfig { it.copy(invertLine = inv) } },
+                            colors = SwitchDefaults.colors(checkedTrackColor = MinimalColors.Accent)
+                        )
+                    }
+                }
+            }
+
+            TunerProfile.SUMO -> {
+                // Quick Sumo Presets
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("Cautious", "Standard", "Aggressive").forEach { preset ->
+                        OutlinedButton(
+                            onClick = { viewModel.applySumoPreset(preset) },
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(preset, fontSize = 11.sp, color = MinimalColors.TextPrimary, fontFamily = FontFamily.Monospace)
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MinimalColors.Border, RoundedCornerShape(6.dp))
+                        .background(MinimalColors.Surface, RoundedCornerShape(6.dp))
+                        .padding(12.dp)
+                ) {
+                    TunerSlider("Search PWM", "${sumo.searchPwm}", sumo.searchPwm.toFloat(), 60f..255f) { v ->
+                        viewModel.updateSumoConfig { it.copy(searchPwm = v.toInt()) }
+                    }
+                    TunerSlider("Attack PWM", "${sumo.attackPwm}", sumo.attackPwm.toFloat(), 100f..255f) { v ->
+                        viewModel.updateSumoConfig { it.copy(attackPwm = v.toInt()) }
+                    }
+                    TunerSlider("Reverse PWM", "${sumo.reversePwm}", sumo.reversePwm.toFloat(), 80f..255f) { v ->
+                        viewModel.updateSumoConfig { it.copy(reversePwm = v.toInt()) }
+                    }
+                    TunerSlider("Opponent Dist", "${sumo.opponentDistCm} cm", sumo.opponentDistCm.toFloat(), 5f..100f) { v ->
+                        viewModel.updateSumoConfig { it.copy(opponentDistCm = v.toInt()) }
+                    }
+                    TunerSlider("Edge Line Thresh", "${sumo.edgeThreshold}", sumo.edgeThreshold.toFloat(), 100f..3800f) { v ->
+                        viewModel.updateSumoConfig { it.copy(edgeThreshold = v.toInt()) }
+                    }
+                    TunerSlider("Turn-Away Time", "${sumo.turnAwayMs} ms", sumo.turnAwayMs.toFloat(), 100f..800f) { v ->
+                        viewModel.updateSumoConfig { it.copy(turnAwayMs = v.toInt()) }
+                    }
+                    TunerSlider("Start Delay", "${sumo.startDelayMs} ms", sumo.startDelayMs.toFloat(), 0f..5000f) { v ->
+                        viewModel.updateSumoConfig { it.copy(startDelayMs = v.toInt()) }
+                    }
+                }
+            }
+
+            TunerProfile.GENERAL -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MinimalColors.Border, RoundedCornerShape(6.dp))
+                        .background(MinimalColors.Surface, RoundedCornerShape(6.dp))
+                        .padding(12.dp)
+                ) {
+                    TunerSlider("Kp", String.format(Locale.US, "%.2f", pidKp), pidKp, 0f..5f) { viewModel.setPidKp(it) }
+                    TunerSlider("Kd", String.format(Locale.US, "%.2f", pidKd), pidKd, 0f..2f) { viewModel.setPidKd(it) }
+                    TunerSlider("Base PWM", "$motorBaseSpeed", motorBaseSpeed.toFloat(), 60f..255f) { viewModel.setMotorBaseSpeed(it.toInt()) }
+                    TunerSlider("Speed Step / Div", "+$pwmStepPerDiv", pwmStepPerDiv.toFloat(), 5f..80f) { viewModel.setPwmStepPerDiv(it.toInt()) }
+                }
+            }
+        }
+
+        // Action buttons
+        Button(
+            onClick = viewModel::sendTunerToEsp32,
+            shape = RoundedCornerShape(6.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = MinimalColors.Accent),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Send to ESP32", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = { viewModel.sendTunerCommand("SAVE") },
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Save EEPROM", fontSize = 11.sp, color = MinimalColors.Success, fontFamily = FontFamily.Monospace)
+            }
+            OutlinedButton(
+                onClick = { viewModel.sendTunerCommand("LOAD") },
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Load", fontSize = 11.sp, color = MinimalColors.TextPrimary, fontFamily = FontFamily.Monospace)
+            }
+            OutlinedButton(
+                onClick = viewModel::resetTunerProfile,
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Reset", fontSize = 11.sp, color = MinimalColors.TextMuted, fontFamily = FontFamily.Monospace)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TunerSlider(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, color = MinimalColors.TextMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        Text(valueText, color = MinimalColors.TextPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+    }
+    Slider(
+        value = value,
+        onValueChange = onChange,
+        valueRange = range,
+        colors = SliderDefaults.colors(
+            thumbColor = MinimalColors.Accent,
+            activeTrackColor = MinimalColors.Accent
+        )
+    )
 }
 
 @Composable

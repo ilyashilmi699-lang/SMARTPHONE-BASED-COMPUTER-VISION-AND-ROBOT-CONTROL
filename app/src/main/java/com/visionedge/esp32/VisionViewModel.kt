@@ -59,8 +59,34 @@ import kotlinx.coroutines.flow.stateIn
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
-enum class AppTab { DETECT, TRAIN, IMU, BENUR, SETUP }
+enum class AppTab { DETECT, TRAIN, IMU, TUNER, BENUR, SETUP }
 enum class BtTransportMode { BLE, SPP, USB_CDC }
+enum class TunerProfile(val label: String) {
+    LF("LF"),
+    SUMO("Sumo"),
+    GENERAL("General")
+}
+
+data class LfTunerConfig(
+    val kp: Float = 2.40f,
+    val ki: Float = 0.05f,
+    val kd: Float = 0.85f,
+    val basePwm: Int = 160,
+    val maxPwm: Int = 230,
+    val turnBoost: Int = 35,
+    val sensorThreshold: Int = 1800,
+    val invertLine: Boolean = false
+)
+
+data class SumoTunerConfig(
+    val searchPwm: Int = 120,
+    val attackPwm: Int = 240,
+    val reversePwm: Int = 170,
+    val opponentDistCm: Int = 35,
+    val edgeThreshold: Int = 2200,
+    val turnAwayMs: Int = 320,
+    val startDelayMs: Int = 5000
+)
 enum class DriveType(val label: String) {
     STANDARD("Standard"),
     MECANUM("Mecanum"),
@@ -192,6 +218,18 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _pwmStepPerDiv = MutableStateFlow(prefs.getInt("pwm_step_per_div", 25))
     val pwmStepPerDiv: StateFlow<Int> = _pwmStepPerDiv.asStateFlow()
+
+    private val _tunerProfile = MutableStateFlow(TunerProfile.LF)
+    val tunerProfile: StateFlow<TunerProfile> = _tunerProfile.asStateFlow()
+
+    private val _lfConfig = MutableStateFlow(LfTunerConfig())
+    val lfConfig: StateFlow<LfTunerConfig> = _lfConfig.asStateFlow()
+
+    private val _sumoConfig = MutableStateFlow(SumoTunerConfig())
+    val sumoConfig: StateFlow<SumoTunerConfig> = _sumoConfig.asStateFlow()
+
+    private val _tunerStatus = MutableStateFlow("Ready — adjust parameters and tap Send")
+    val tunerStatus: StateFlow<String> = _tunerStatus.asStateFlow()
     private val benurTracker = BenurTracker()
 
     private val _benurIsCounting = MutableStateFlow(false)
@@ -430,6 +468,98 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
         val valid = if (divisions in listOf(3, 5, 7)) divisions else 5
         _gridDivisions.value = valid
         prefs.edit().putInt("grid_divisions", valid).apply()
+    }
+
+    // --- ESP32 Tuner (Line Follower, Sumo, General) ---
+    fun setTunerProfile(profile: TunerProfile) {
+        _tunerProfile.value = profile
+        _tunerStatus.value = "Profile: ${profile.label}"
+    }
+
+    fun updateLfConfig(transform: (LfTunerConfig) -> LfTunerConfig) {
+        _lfConfig.value = transform(_lfConfig.value)
+    }
+
+    fun applyLfPreset(name: String) {
+        _lfConfig.value = when (name) {
+            "Smooth" -> LfTunerConfig(kp = 1.6f, ki = 0.02f, kd = 0.50f, basePwm = 130, maxPwm = 190, turnBoost = 20)
+            "Fast" -> LfTunerConfig(kp = 3.8f, ki = 0.08f, kd = 1.45f, basePwm = 195, maxPwm = 255, turnBoost = 55)
+            else -> LfTunerConfig()
+        }
+        _tunerStatus.value = "LF Preset: $name"
+    }
+
+    fun updateSumoConfig(transform: (SumoTunerConfig) -> SumoTunerConfig) {
+        _sumoConfig.value = transform(_sumoConfig.value)
+    }
+
+    fun applySumoPreset(name: String) {
+        _sumoConfig.value = when (name) {
+            "Cautious" -> SumoTunerConfig(searchPwm = 100, attackPwm = 190, reversePwm = 150, opponentDistCm = 30, turnAwayMs = 380, startDelayMs = 5000)
+            "Aggressive" -> SumoTunerConfig(searchPwm = 155, attackPwm = 255, reversePwm = 210, opponentDistCm = 45, turnAwayMs = 260, startDelayMs = 5000)
+            else -> SumoTunerConfig()
+        }
+        _tunerStatus.value = "Sumo Preset: $name"
+    }
+
+    fun sendTunerToEsp32() {
+        val payload = when (_tunerProfile.value) {
+            TunerProfile.LF -> {
+                val c = _lfConfig.value
+                String.format(
+                    java.util.Locale.US,
+                    """{"m":"tuner","p":"LF","kp":%.2f,"ki":%.2f,"kd":%.2f,"base":%d,"max":%d,"turn":%d,"th":%d,"inv":%d}""",
+                    c.kp, c.ki, c.kd, c.basePwm, c.maxPwm, c.turnBoost, c.sensorThreshold, if (c.invertLine) 1 else 0
+                )
+            }
+            TunerProfile.SUMO -> {
+                val c = _sumoConfig.value
+                String.format(
+                    java.util.Locale.US,
+                    """{"m":"tuner","p":"SUMO","srch":%d,"atk":%d,"rev":%d,"dist":%d,"edge":%d,"turnMs":%d,"delayMs":%d}""",
+                    c.searchPwm, c.attackPwm, c.reversePwm, c.opponentDistCm, c.edgeThreshold, c.turnAwayMs, c.startDelayMs
+                )
+            }
+            TunerProfile.GENERAL -> {
+                String.format(
+                    java.util.Locale.US,
+                    """{"m":"tune","kp":%.2f,"kd":%.2f,"spd":%d,"stepDiv":%d}""",
+                    _pidKp.value, _pidKd.value, _motorBaseSpeed.value, _pwmStepPerDiv.value
+                )
+            }
+        }
+        val sent = sendActivePacket(payload, force = true)
+        if (sent) {
+            _lastTxPayload.value = payload
+            _tunerStatus.value = "Sent ${_tunerProfile.value.label} tuning"
+        } else {
+            _tunerStatus.value = "Not connected to ESP32"
+        }
+    }
+
+    fun sendTunerCommand(cmd: String) {
+        val payload = """{"m":"tuner","p":"${_tunerProfile.value.name}","cmd":"$cmd"}"""
+        val sent = sendActivePacket(payload, force = true)
+        if (sent) {
+            _lastTxPayload.value = payload
+            _tunerStatus.value = "Command sent: $cmd"
+        } else {
+            _tunerStatus.value = "Not connected to ESP32"
+        }
+    }
+
+    fun resetTunerProfile() {
+        when (_tunerProfile.value) {
+            TunerProfile.LF -> _lfConfig.value = LfTunerConfig()
+            TunerProfile.SUMO -> _sumoConfig.value = SumoTunerConfig()
+            TunerProfile.GENERAL -> {
+                _pidKp.value = 1.2f
+                _pidKd.value = 0.25f
+                _motorBaseSpeed.value = 160
+                _pwmStepPerDiv.value = 25
+            }
+        }
+        _tunerStatus.value = "Reset ${_tunerProfile.value.label} to defaults"
     }
 
     fun setPwmStepPerDiv(step: Int) {

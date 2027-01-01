@@ -119,7 +119,38 @@ void handleVisionPacket(const String& packet) {
     return;
   }
 
-  // 2. Live PID & Motor Speed Tuning
+  // 2. Live PID & Grid Speed Tuning (General + LF + Sumo Tuner)
+  if (moduleId == "tuner") {
+    String profile = extractJsonString(packet, "p");
+    String cmd = extractJsonString(packet, "cmd");
+    if (cmd.length() > 0) {
+      Serial0.print("[TUNER ");
+      Serial0.print(profile);
+      Serial0.print("] CMD=");
+      Serial0.println(cmd);
+      setNeoPixel(0, 50, 20);
+      sendBleText("ACK:TUNER:" + cmd);
+      return;
+    }
+    if (profile == "LF") {
+      pidKp = extractJsonNumber(packet, "kp").toFloat();
+      pidKd = extractJsonNumber(packet, "kd").toFloat();
+      String baseStr = extractJsonNumber(packet, "base");
+      if (baseStr.length() > 0) motorBaseSpeed = constrain(baseStr.toInt(), 60, 255);
+      sendBleText("ACK:TUNER:LF_OK");
+    } else if (profile == "SUMO") {
+      String atkStr = extractJsonNumber(packet, "atk");
+      if (atkStr.length() > 0) motorBaseSpeed = constrain(atkStr.toInt(), 60, 255);
+      sendBleText("ACK:TUNER:SUMO_OK");
+    }
+    Serial0.print("[TUNER ");
+    Serial0.print(profile);
+    Serial0.print("] ");
+    Serial0.println(packet);
+    setNeoPixel(0, 50, 20);
+    return;
+  }
+
   if (moduleId == "tune") {
     pidKp = extractJsonNumber(packet, "kp").toFloat();
     pidKd = extractJsonNumber(packet, "kd").toFloat();
